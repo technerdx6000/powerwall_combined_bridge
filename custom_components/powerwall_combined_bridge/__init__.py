@@ -6,7 +6,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceResponse, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -57,50 +57,55 @@ def _register_services(hass: HomeAssistant) -> None:
     if hass.services.has_service(DOMAIN, SERVICE_SET_MODE):
         return
 
-    async def handle_set_mode(call) -> None:
+    async def handle_set_mode(call) -> ServiceResponse:
         entry = _resolve_entry(hass, call.data.get(ATTR_ENTRY_ID))
-        await entry.runtime_data.api.async_set_mode(
+        result = await entry.runtime_data.api.async_set_mode(
             mode=call.data[ATTR_MODE],
             site=call.data.get(ATTR_SITE),
         )
         await _refresh_after_control(entry)
+        return result
 
-    async def handle_set_operation(call) -> None:
+    async def handle_set_operation(call) -> ServiceResponse:
         entry = _resolve_entry(hass, call.data.get(ATTR_ENTRY_ID))
         mode = call.data.get(ATTR_MODE)
         reserve = call.data.get(ATTR_RESERVE_PERCENT)
         if mode is None and reserve is None:
             raise HomeAssistantError("set_operation requires mode and/or reserve_percent")
-        await entry.runtime_data.api.async_set_operation(
+        result = await entry.runtime_data.api.async_set_operation(
             site=call.data.get(ATTR_SITE),
             mode=mode,
             reserve_percent=reserve,
         )
         await _refresh_after_control(entry)
+        return result
 
-    async def handle_set_reserve(call) -> None:
+    async def handle_set_reserve(call) -> ServiceResponse:
         entry = _resolve_entry(hass, call.data.get(ATTR_ENTRY_ID))
-        await entry.runtime_data.api.async_set_reserve(
+        result = await entry.runtime_data.api.async_set_reserve(
             reserve_percent=call.data[ATTR_RESERVE_PERCENT],
             site=call.data.get(ATTR_SITE),
         )
         await _refresh_after_control(entry)
+        return result
 
-    async def handle_dispatch_power(call) -> None:
+    async def handle_dispatch_power(call) -> ServiceResponse:
         entry = _resolve_entry(hass, call.data.get(ATTR_ENTRY_ID))
-        await entry.runtime_data.api.async_dispatch_power(
+        result = await entry.runtime_data.api.async_dispatch_power(
             power_watts=call.data[ATTR_POWER_WATTS],
             duration_seconds=call.data[ATTR_DURATION_SECONDS],
             site=call.data.get(ATTR_SITE),
         )
         await _refresh_after_control(entry)
+        return result
 
-    async def handle_resume_operation(call) -> None:
+    async def handle_resume_operation(call) -> ServiceResponse:
         entry = _resolve_entry(hass, call.data.get(ATTR_ENTRY_ID))
-        await entry.runtime_data.api.async_resume_operation(
+        result = await entry.runtime_data.api.async_resume_operation(
             site=call.data.get(ATTR_SITE),
         )
         await _refresh_after_control(entry)
+        return result
 
     common_optional = {
         vol.Optional(ATTR_ENTRY_ID): cv.string,
@@ -117,6 +122,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 vol.Required(ATTR_MODE): cv.string,
             }
         ),
+        supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
         DOMAIN,
@@ -129,6 +135,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 vol.Optional(ATTR_RESERVE_PERCENT): vol.Coerce(float),
             }
         ),
+        supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
         DOMAIN,
@@ -140,6 +147,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 vol.Required(ATTR_RESERVE_PERCENT): vol.Coerce(float),
             }
         ),
+        supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
         DOMAIN,
@@ -152,12 +160,14 @@ def _register_services(hass: HomeAssistant) -> None:
                 vol.Required(ATTR_DURATION_SECONDS): vol.All(vol.Coerce(int), vol.Range(min=1)),
             }
         ),
+        supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
         DOMAIN,
         SERVICE_RESUME_OPERATION,
         handle_resume_operation,
         schema=vol.Schema(common_optional),
+        supports_response=SupportsResponse.OPTIONAL,
     )
 
 
