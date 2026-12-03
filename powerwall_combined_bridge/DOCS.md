@@ -109,15 +109,16 @@ The response includes the gateway acknowledgement (`result`) and post-command te
 
 Mode and reserve changes are config writes over the signed `v1r` transport (`write_config_v1r`), using keys `default_real_mode` and `site_info.backup_reserve_percent` (reserve is converted from Tesla-app scale to gateway raw scale as `raw = app * 0.95 + 5`). These are reliable and are the recommended way to steer battery behaviour (for example a time-of-use mode schedule).
 
-## Battery dispatch findings (not fully implemented)
+## Battery dispatch findings
 
-`dispatch_power` maps to Tesla's undocumented local battery dispatch command (`dispatch_battery_power`). On this PW3 setup it is accepted by the gateway (returns an acknowledgement) but a single one-shot command does not produce sustained battery movement. This is a known characteristic of the command, not a bug in this bridge:
+`dispatch_power` maps to Tesla's undocumented local battery dispatch command (`dispatch_battery_power`). It is confirmed working on this PW3 setup: a single command with an explicit `duration_seconds` (tested at 120 seconds) produces real charge/discharge at the requested wattage, and the Powerwall returns to its configured mode when the session ends. Notes:
 
+- The command requires the add-on's bundled `pypowerwall` to expose `TEDAPIv1r.dispatch_battery_power` (pinned to `pypowerwall==0.25.0`). Older pins such as `0.17.1` have `write_config_v1r` (so `set_mode` / `set_reserve` work) but not the dispatch methods, and the service returns a clear "upgrade the add-on" error instead.
 - An acknowledgement confirms acceptance, not measured power. Check the `Battery Power` reading to observe the real result.
-- Positive `power_watts` discharges; negative charges; zero holds.
+- Positive `power_watts` discharges; negative charges; zero holds. Call `resume_operation` to end a session early.
 - Firmware applies its own limits. Some PW3 firmware rejects discharge requests above roughly 10 kW, and reports rejections with status codes (11 = requested wattage above an allowed limit, with a usable maximum; 12 = not supported by firmware).
 - Physical constraints still apply: a charge request cannot move a full battery, and needs an available charge source (solar surplus or grid charging).
 
-To make dispatch actually hold on PW3, the gateway uses a short dispatch lease (at most about 30 seconds) that must be renewed roughly every 15 seconds for the duration of the session, with a resume request at the end. Reference implementation: https://github.com/HarrisonC/powerwall-force-ha (see its `docs/protocol.md`). Lease renewal is intentionally not implemented here yet; for scheduling battery behaviour, prefer `set_mode` / `set_reserve`, which write config directly and apply reliably.
+For longer sessions, the gateway may enforce its own internal dispatch lease, in which case a long single command could expire before the requested duration ends; renewing the dispatch periodically (see https://github.com/HarrisonC/powerwall-force-ha and its `docs/protocol.md`) would extend it. Short sessions (around 2 minutes) work directly here without renewal. For always-on scheduling of battery behaviour, prefer `set_mode` / `set_reserve`, which write config directly.
 
-Dispatch also requires the add-on's bundled `pypowerwall` to expose `TEDAPIv1r.dispatch_battery_power` (pinned to `pypowerwall==0.25.0`). Older pins such as `0.17.1` have `write_config_v1r` (so `set_mode` / `set_reserve` work) but not the dispatch methods, and the service returns a clear "upgrade the add-on" error instead.
+Dispatch requires the add-on's bundled `pypowerwall` to expose `TEDAPIv1r.dispatch_battery_power` (pinned to `pypowerwall==0.25.0`).
