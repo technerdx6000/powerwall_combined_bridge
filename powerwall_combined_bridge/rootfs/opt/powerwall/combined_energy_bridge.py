@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 from powerwall_v1r_direct import default_password, fetch_artifact, make_seeded_client
-from pypowerwall import Powerwall
 from pypowerwall.tedapi.tedapi_v1r import TEDAPIv1r
 
 
@@ -181,18 +180,9 @@ def _site_password(site_config: dict[str, Any]) -> str:
     return site_config.get("password") or default_password()
 
 
-def make_site_clients(site_config: dict[str, Any]) -> tuple[Any, Any, TEDAPIv1r]:
+def make_site_clients(site_config: dict[str, Any]) -> tuple[Any, TEDAPIv1r]:
     password = _site_password(site_config)
     rsa_key_path = site_config.get("rsa_key_path", "/config/tedapi_rsa_private.pem")
-    control_client = Powerwall(
-        host=site_config["host"],
-        password=password,
-        gw_pwd="unused-direct-v1r",
-        rsa_key_path=rsa_key_path,
-        timeout=int(site_config.get("timeout", 10)),
-        cloudmode=False,
-        fleetapi=False,
-    )
     transport = TEDAPIv1r(
         host=site_config["host"],
         password=password,
@@ -205,7 +195,7 @@ def make_site_clients(site_config: dict[str, Any]) -> tuple[Any, Any, TEDAPIv1r]
         rsa_key_path,
         password,
     )
-    return control_client, summary_client, transport
+    return summary_client, transport
 
 
 def _as_finite_float(name: str, value: Any) -> float:
@@ -232,16 +222,20 @@ def _as_positive_int(name: str, value: Any) -> int:
     return number
 
 
-def execute_site_action(site_name: str, site_config: dict[str, Any], action: str, payload: dict[str, Any]) -> dict[str, Any]:
-    control_client, summary_client, transport = make_site_clients(site_config)
-    din = site_config["din"]
+def _scale_reserve_to_raw(app_percent: float) -> float:
+    # Tesla app scale (what the user sees) -> gateway raw scale.
+    return app_percent * 0.95 + 5.0
 
+
+def _run_control_action(transport: TEDAPIv1r, din: str, action: str, payload: dict[str, Any]) -> Any:
     if action == "set_mode":
         mode = payload.get("mode")
         if not isinstance(mode, str) or not mode:
             raise ValueError("mode must be a non-empty string")
-        result = control_client.set_mode(mode)
-    elif action == "set_operation":
+        if not transport.write_config_v1r(din, {"default_real_mode": mode}):
+            raise RuntimeError("Gateway rejected mode change")
+        return {"set_mode": {"real_mode": mode}}
+    if action == "set_operation":
         mode = payload.get("mode")
         reserve = payload.get("reserve_percent")
         if mode is None and reserve is None:
@@ -249,19 +243,45 @@ def execute_site_action(site_name: str, site_config: dict[str, Any], action: str
         mode_value = mode if isinstance(mode, str) and mode else None
         if mode is not None and mode_value is None:
             raise ValueError("mode must be a non-empty string")
-        reserve_value = _as_finite_float("reserve_percent", reserve) if reserve is not None else None
-        result = control_client.set_operation(level=reserve_value, mode=mode_value)
-    elif action == "set_reserve":
-        reserve = _as_finite_float("reserve_percent", payload.get("reserve_percent"))
-        result = control_client.set_reserve(reserve)
-    elif action == "dispatch_power":
+        updates: dict[str, Any] = {}
+        if mode_value is not None:
+            updates["default_real_mode"] = mode_value
+        if reserve is not None:
+            updates["site_info.backup_reserve_percent"] = _scale_reserve_to_raw(
+                _as_finite_float("reserve_percent", reserve)
+            )
+        if not transport.write_config_v1r(din, updates):
+            raise RuntimeError("Gateway rejected operation change")
+        return {"set_operation": updates}
+    if action == "set_reserve":
+        updates = {
+            "site_info.backup_reserve_percent": _scale_reserve_to_raw(
+                _as_finite_float("reserve_percent", payload.get("reserve_percent"))
+            )
+        }
+        if not transport.write_config_v1r(din, updates):
+            raise RuntimeError("Gateway rejected reserve change")
+        return {"set_reserve": updates}
+    if action == "dispatch_power":
         power_watts = _as_finite_float("power_watts", payload.get("power_watts"))
         duration_seconds = _as_positive_int("duration_seconds", payload.get("duration_seconds"))
-        result = control_client.dispatch_battery_power(power_watts, duration_seconds)
-    elif action == "resume_operation":
-        result = control_client.resume_battery_operation()
-    else:
-        raise ValueError(f"Unsupported control action: {action}")
+        result = transport.dispatch_battery_power(din, power_watts, duration_seconds)
+        if result is None:
+            raise RuntimeError("Gateway did not acknowledge dispatch_power")
+        return result
+    if action == "resume_operation":
+        result = transport.resume_battery_operation(din)
+        if result is None:
+            raise RuntimeError("Gateway did not acknowledge resume_operation")
+        return result
+    raise ValueError(f"Unsupported control action: {action}")
+
+
+def execute_site_action(site_name: str, site_config: dict[str, Any], action: str, payload: dict[str, Any]) -> dict[str, Any]:
+    summary_client, transport = make_site_clients(site_config)
+    din = site_config["din"]
+
+    result = _run_control_action(transport, din, action, payload)
 
     summary = fetch_artifact(summary_client, transport, "summary", din)
     response: dict[str, Any] = {
