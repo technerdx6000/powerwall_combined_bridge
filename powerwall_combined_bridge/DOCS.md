@@ -77,3 +77,45 @@ The older YAML path is still available if you want it. The example package remai
 - `home_assistant_rest_package.yaml`
 
 Point `resource:` to your HA host IP or `homeassistant.local` on port `8676`.
+
+## Powerwall control services
+
+The integration exposes write controls as Home Assistant services (actions), not entities. Find them in Developer Tools > Actions by searching `powerwall_combined_bridge`:
+
+- `powerwall_combined_bridge.set_mode` — set operating mode (`self_consumption`, `autonomous`, `backup`).
+- `powerwall_combined_bridge.set_operation` — set `mode` and/or `reserve_percent` in one call.
+- `powerwall_combined_bridge.set_reserve` — set backup reserve percent (Tesla-app scale).
+- `powerwall_combined_bridge.dispatch_power` — request a timed battery charge/discharge setpoint.
+- `powerwall_combined_bridge.resume_operation` — end an active dispatch and return to the configured mode.
+
+Common fields:
+
+- `site` — a configured site key (for example `house_a`); omit to apply to all Powerwalls.
+- `entry_id` — only needed if more than one integration entry exists.
+
+Each service returns the gateway response. Use `response_variable` to capture it, for example:
+
+```yaml
+action: powerwall_combined_bridge.dispatch_power
+data:
+  power_watts: 2000
+  duration_seconds: 120
+response_variable: pw
+```
+
+The response includes the gateway acknowledgement (`result`) and post-command telemetry (`current_power_w`, `default_real_mode`, `backup_reserve_percent`) per site.
+
+### Control write path
+
+Mode and reserve changes are config writes over the signed `v1r` transport (`write_config_v1r`), using keys `default_real_mode` and `site_info.backup_reserve_percent` (reserve is converted from Tesla-app scale to gateway raw scale as `raw = app * 0.95 + 5`). These are reliable and are the recommended way to steer battery behaviour (for example a time-of-use mode schedule).
+
+## Battery dispatch findings (not fully implemented)
+
+`dispatch_power` maps to Tesla's undocumented local battery dispatch command (`dispatch_battery_power`). On this PW3 setup it is accepted by the gateway (returns an acknowledgement) but a single one-shot command does not produce sustained battery movement. This is a known characteristic of the command, not a bug in this bridge:
+
+- An acknowledgement confirms acceptance, not measured power. Check the `Battery Power` reading to observe the real result.
+- Positive `power_watts` discharges; negative charges; zero holds.
+- Firmware applies its own limits. Some PW3 firmware rejects discharge requests above roughly 10 kW, and reports rejections with status codes (11 = requested wattage above an allowed limit, with a usable maximum; 12 = not supported by firmware).
+- Physical constraints still apply: a charge request cannot move a full battery, and needs an available charge source (solar surplus or grid charging).
+
+To make dispatch actually hold on PW3, the gateway uses a short dispatch lease (at most about 30 seconds) that must be renewed roughly every 15 seconds for the duration of the session, with a resume request at the end. Reference implementation: https://github.com/HarrisonC/powerwall-force-ha (see its `docs/protocol.md`). Lease renewal is intentionally not implemented here yet; for scheduling battery behaviour, prefer `set_mode` / `set_reserve`, which write config directly and apply reliably.
