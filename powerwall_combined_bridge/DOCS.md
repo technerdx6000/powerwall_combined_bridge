@@ -119,3 +119,5 @@ Mode and reserve changes are config writes over the signed `v1r` transport (`wri
 - Physical constraints still apply: a charge request cannot move a full battery, and needs an available charge source (solar surplus or grid charging).
 
 To make dispatch actually hold on PW3, the gateway uses a short dispatch lease (at most about 30 seconds) that must be renewed roughly every 15 seconds for the duration of the session, with a resume request at the end. Reference implementation: https://github.com/HarrisonC/powerwall-force-ha (see its `docs/protocol.md`). Lease renewal is intentionally not implemented here yet; for scheduling battery behaviour, prefer `set_mode` / `set_reserve`, which write config directly and apply reliably.
+
+Dispatch also requires the add-on's bundled `pypowerwall` to expose `TEDAPIv1r.dispatch_battery_power` (pinned to `pypowerwall==0.25.0`). Older pins such as `0.17.1` have `write_config_v1r` (so `set_mode` / `set_reserve` work) but not the dispatch methods, and the service returns a clear "upgrade the add-on" error instead.

@@ -269,12 +269,22 @@ def _run_control_action(transport: TEDAPIv1r, din: str, action: str, payload: di
     if action == "dispatch_power":
         power_watts = _as_finite_float("power_watts", payload.get("power_watts"))
         duration_seconds = _as_positive_int("duration_seconds", payload.get("duration_seconds"))
-        result = transport.dispatch_battery_power(din, power_watts, duration_seconds)
+        dispatch = getattr(transport, "dispatch_battery_power", None)
+        if dispatch is None:
+            raise RuntimeError(
+                "dispatch_power needs pypowerwall with TEDAPIv1r.dispatch_battery_power; upgrade the add-on"
+            )
+        result = dispatch(din, power_watts, duration_seconds)
         if result is None:
             raise RuntimeError("Gateway did not acknowledge dispatch_power")
         return result
     if action == "resume_operation":
-        result = transport.resume_battery_operation(din)
+        resume = getattr(transport, "resume_battery_operation", None)
+        if resume is None:
+            raise RuntimeError(
+                "resume_operation needs pypowerwall with TEDAPIv1r.resume_battery_operation; upgrade the add-on"
+            )
+        result = resume(din)
         if result is None:
             raise RuntimeError("Gateway did not acknowledge resume_operation")
         return result
