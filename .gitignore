@@ -8,6 +8,8 @@ tedapi_rsa_public.der
 
 probe-output/
 
+*.log
+
 bridge_config.json
 
 powerwall_combined_bridge/*.tar
