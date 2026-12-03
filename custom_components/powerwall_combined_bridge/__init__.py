@@ -206,7 +206,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: PowerwallCombinedBridgeC
 
     entry.runtime_data = PowerwallCombinedBridgeRuntimeData(api=api, coordinator=coordinator)
     _register_services(hass)
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
     return True
 
@@ -217,8 +216,3 @@ async def async_unload_entry(hass: HomeAssistant, entry: PowerwallCombinedBridge
     if unloaded:
         _remove_services(hass)
     return unloaded
-
-
-async def _async_update_listener(hass: HomeAssistant, entry: PowerwallCombinedBridgeConfigEntry) -> None:
-    """Reload when options are updated."""
-    await hass.config_entries.async_reload(entry.entry_id)

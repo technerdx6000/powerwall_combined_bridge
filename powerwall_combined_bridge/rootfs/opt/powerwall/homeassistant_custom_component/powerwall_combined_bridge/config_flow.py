@@ -108,6 +108,7 @@ class PowerwallCombinedBridgeOptionsFlow(config_entries.OptionsFlow):
             except Exception:
                 errors["base"] = "unknown"
             else:
+                self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
                 return self.async_create_entry(title="", data=user_input)
 
         defaults = {**self.config_entry.data, **self.config_entry.options}
